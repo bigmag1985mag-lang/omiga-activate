@@ -36,6 +36,7 @@ button.go{width:100%;padding:14px;border:none;border-radius:18px;background:line
   <input type="hidden" id="ptype" value="m3u">
   <label id="hlbl">🔗 رابط ملف القنوات (M3U URL)</label>
   <input id="host" placeholder="http://server.com:8080/get.php?username=..." dir="ltr">
+  <div id="sbox" class="hide"><label>📟 ماك اشتراك Stalker (MAC)</label><input id="smac" placeholder="00:1A:79:XX:XX:XX" dir="ltr"></div>
   <div id="xbox" class="grid hide">
     <div><label>👤 اسم المستخدم (Username)</label><input id="user" dir="ltr"></div>
     <div><label>🔑 كلمة المرور (Password)</label><input id="pass" type="password" dir="ltr"></div>
@@ -50,19 +51,22 @@ function tp(t,b){
   document.getElementById('ptype').value=t;
   document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');
   document.getElementById('xbox').classList.toggle('hide',t!=='xtream');
+  document.getElementById('sbox').classList.toggle('hide',t!=='stalker');
+  document.getElementById('host').placeholder=t==='stalker'?'http://portal.com/c/':t==='xtream'?'http://host.com:8080':'http://server.com:8080/get.php?username=...';
   document.getElementById('hlbl').innerText=t==='m3u'?'🔗 رابط ملف M3U الكامل':t==='xtream'?'🌐 رابط الهوست (http://host.com:8080)':'🏛️ رابط بورتال ستالكر (http://portal.com/c/)';
 }
 async function sendAct(){
   const st=document.getElementById('st'),mac=document.getElementById('mac').value.trim(),key=document.getElementById('dkey').value.trim(),host=document.getElementById('host').value.trim(),pin=document.getElementById('pin').value.trim();
   const normMac=mac.toUpperCase().replace(/[^0-9A-F]/g,'');
   if(normMac.length<10||!key||!host){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ يرجى إدخال الماك أدريس ومفتاح الجهاز والرابط!';return;}
+  if(document.getElementById('ptype').value==='stalker'&&!/^([0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}$/.test(document.getElementById('smac').value.trim())){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ اكتب ماك اشتراك Stalker بصيغة 00:1A:79:XX:XX:XX';return;}
   if(pin&&!/^\d{4}$/.test(pin)){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ كود الـ PIN اختياري، إما اتركه فارغاً أو اكتب 4 أرقام!';return;}
   st.style.display='block';st.style.background='#1E3A6D';st.innerText='⏳ جاري تشفير وإرسال التفعيل عبر السحابة...';
   const enc=new TextEncoder();
   const tb=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('OMIGA_TOPIC:'+normMac+':'+key)));
   const topic='omiga_v4_'+Array.from(tb).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
   const kb=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('OMIGA_ENC:'+normMac+':'+key)));
-  const data=enc.encode(JSON.stringify({id:'pl_'+Date.now(),name:document.getElementById('pname').value.trim()||'OMIGA VIP',type:document.getElementById('ptype').value,url:host,user:document.getElementById('user').value.trim(),pass:document.getElementById('pass').value.trim(),mac:mac.toUpperCase(),pin:pin}));
+  const data=enc.encode(JSON.stringify({id:'pl_'+Date.now(),name:document.getElementById('pname').value.trim()||'OMIGA VIP',type:document.getElementById('ptype').value,url:host,user:document.getElementById('user').value.trim(),pass:document.getElementById('pass').value.trim(),mac:mac.toUpperCase(),smac:document.getElementById('smac').value.trim().toUpperCase(),pin:pin}));
   const out=new Uint8Array(data.length);for(let i=0;i<data.length;i++)out[i]=data[i]^kb[i%32];
   let bin='';for(let i=0;i<out.length;i++)bin+=String.fromCharCode(out[i]);
   const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:btoa(bin)});
