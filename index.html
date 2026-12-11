@@ -134,6 +134,25 @@ async function doConnect(){const m=($('inMac').value||'').trim();const k=($('inK
 function doDisconnect(){if(!confirm('Déconnecter cet appareil ?'))return;S.connected=false;S.lists=[];save();render();setStatus('🟢 Synchronisé','');}
 function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=()=>{if($('pinInput').value===pinExpect){hide('pinOverlay');if(pinOnOk)pinOnOk();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
 function init(){load();parseUrl();bind();render();}
+
+async function sendToKVDB(payload) {
+  try {
+    const normMac = S.mac.toLowerCase().replace(/[^0-9a-f]/g, '');
+    const enc = new TextEncoder();
+    const tb = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('OMIGA_TOPIC:'+normMac+':'+S.dkey)));
+    const topic = 'omiga_v4_' + Array.from(tb).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
+    const kb = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('OMIGA_ENC:'+normMac+':'+S.dkey)));
+    const data = enc.encode(JSON.stringify(payload));
+    const out = new Uint8Array(data.length);
+    for(let i=0; i<data.length; i++) out[i] = data[i] ^ kb[i % 32];
+    let bin = ''; for(let i=0; i<out.length; i++) bin += String.fromCharCode(out[i]);
+    const b64 = btoa(bin);
+    const ntfyFormat = JSON.stringify({ id: 'msg_'+Date.now(), time: Math.floor(Date.now()/1000), event: "message", topic: topic, message: b64 });
+    const r = await fetch(`https://kvdb.io/omiga_pro_v5_2kh1z/${topic}`, { method: "PUT", body: ntfyFormat });
+    return r.ok;
+  } catch(_e) { return false; }
+}
+
 document.addEventListener('DOMContentLoaded',init);
 </script>
 </body>
