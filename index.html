@@ -120,7 +120,7 @@ async function sha256Hex(s){const a=await sha256Bytes(s);return Array.from(a).ma
 function normMac(mac){return mac.toLowerCase().replace(/[^0-9a-f]/g,'');}
 async function buildTopic(){const m=normMac(S.mac);const h=await sha256Hex('OMIGA_TOPIC:'+m+':'+S.dkey);return 'omiga_v4_'+h.substring(0,24);}
 async function encrypt(payload){const m=normMac(S.mac);const key=await sha256Bytes('OMIGA_ENC:'+m+':'+S.dkey);const json=JSON.stringify(payload);const data=new TextEncoder().encode(json);const enc=new Uint8Array(data.length);for(let i=0;i<data.length;i++)enc[i]=data[i]^key[i%32];let bin='';for(let i=0;i<enc.length;i++)bin+=String.fromCharCode(enc[i]);return btoa(bin);}
-async function sendCloud(payload){try{const t=await buildTopic();const b64=await encrypt(payload);const r=await fetch('https://ntfy.sh/'+t,{method:'POST',body:b64});return r.ok;}catch(e){return false;}}
+async function sendCloud(payload){try{const t=await buildTopic();const b64=await encrypt(payload);const r=await fetch('https://ntfy.envs.net/'+t,{method:'POST',body:b64});return r.ok;}catch(e){return false;}}
 function save(){localStorage.setItem(KEY,JSON.stringify(S));}
 function load(){try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){}}
 function parseUrl(){const p=new URLSearchParams(location.search);if(p.get('mac'))S.mac=p.get('mac');if(p.get('key'))S.dkey=p.get('key');}
