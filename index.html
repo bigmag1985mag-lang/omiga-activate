@@ -57,7 +57,7 @@ function tp(t,b){
 }
 async function sendAct(){
   const st=document.getElementById('st'),mac=document.getElementById('mac').value.trim(),key=document.getElementById('dkey').value.trim(),host=document.getElementById('host').value.trim(),pin=document.getElementById('pin').value.trim();
-  const normMac=mac.toUpperCase().replace(/[^0-9A-F]/g,'');
+  const normMac=mac.toLowerCase().replace(/[^0-9a-f]/g,'');
   if(normMac.length<10||!key||!host){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ يرجى إدخال الماك أدريس ومفتاح الجهاز والرابط!';return;}
   if(document.getElementById('ptype').value==='stalker'&&!/^([0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}$/.test(document.getElementById('smac').value.trim())){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ اكتب ماك اشتراك Stalker بصيغة 00:1A:79:XX:XX:XX';return;}
   if(pin&&!/^\d{4}$/.test(pin)){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ كود الـ PIN اختياري، إما اتركه فارغاً أو اكتب 4 أرقام!';return;}
