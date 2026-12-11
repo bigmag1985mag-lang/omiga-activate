@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OMIGA PRO PLAYER | بوابة التفعيل العالمية</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(circle at top,#14284B,#06090F 75%);color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:14px}
+.box{width:100%;max-width:860px;background:#0D172A;border:2px solid #F5C451;border-radius:24px;padding:22px;box-shadow:0 10px 35px rgba(245,196,81,.25)}
+h2{margin:0 0 4px;text-align:center;color:#FFF3B0;font-size:24px}p.sub{text-align:center;color:#94A3B8;font-size:12px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+label{display:block;font-size:12px;color:#FFF3B0;margin-bottom:4px}
+input,select{width:100%;padding:11px 14px;border-radius:16px;border:1px solid #2A4365;background:#06090F;color:#fff;outline:none;font-size:13.5px;margin-bottom:8px}
+input:focus,select:focus{border-color:#F5C451}
+.tabs{display:flex;gap:8px;margin:8px 0 12px}.tab{flex:1;padding:10px;border-radius:16px;border:1px solid #2A4365;background:#101F38;color:#fff;cursor:pointer;font-weight:bold;font-size:12px}
+.tab.active{border-color:#FFF3B0;background:#1E3A6D;color:#FFF3B0}
+button.go{width:100%;padding:14px;border:none;border-radius:18px;background:linear-gradient(90deg,#D4AF37,#FFF3B0,#F5C451);color:#000;font-weight:900;font-size:15px;cursor:pointer;margin-top:8px}
+#st{display:none;padding:12px;border-radius:14px;text-align:center;margin-bottom:12px;font-size:13px}.hide{display:none}
+</style>
+</head>
+<body>
+<div class="box">
+  <h2>OMIGA PRO PLAYER</h2>
+  <p class="sub">بوابة التفعيل السحابية العالمية (تعمل من أي شبكة وأي مكان في العالم)</p>
+  <div id="st"></div>
+  <div class="grid">
+    <div><label>🏷️ اسم البلاي ليست (Playlist Name)</label><input id="pname" value="OMIGA VIP"></div>
+    <div><label>📟 ماك أدريس الجهاز (MAC Address)</label><input id="mac" placeholder="00:1A:79:XX:XX:XX" dir="ltr"></div>
+    <div><label>🔑 مفتاح الجهاز (Device Key)</label><input id="dkey" placeholder="مثال: 648291" dir="ltr"></div>
+    <div><label>🛡️ كود PIN لحماية البيانات (اختياري - 4 أرقام)</label><input id="pin" maxlength="4" placeholder="اتركه فارغاً بدون قفل"></div>
+  </div>
+  <div class="tabs">
+    <button type="button" class="tab active" onclick="tp('m3u',this)">📂 رابط M3U</button>
+    <button type="button" class="tab" onclick="tp('xtream',this)">⚡ Xtream Codes</button>
+    <button type="button" class="tab" onclick="tp('stalker',this)">📟 Stalker Portal</button>
+  </div>
+  <input type="hidden" id="ptype" value="m3u">
+  <label id="hlbl">🔗 رابط ملف القنوات (M3U URL)</label>
+  <input id="host" placeholder="http://server.com:8080/get.php?username=..." dir="ltr">
+  <div id="sbox" class="hide"><label>📟 ماك اشتراك Stalker (MAC)</label><input id="smac" placeholder="00:1A:79:XX:XX:XX" dir="ltr"></div>
+  <div id="xbox" class="grid hide">
+    <div><label>👤 اسم المستخدم (Username)</label><input id="user" dir="ltr"></div>
+    <div><label>🔑 كلمة المرور (Password)</label><input id="pass" type="password" dir="ltr"></div>
+  </div>
+  <button class="go" onclick="sendAct()">⚡ تفعيل وإرسال فوري إلى الجهاز</button>
+</div>
+<script>
+const q=new URLSearchParams(location.search);
+if(q.get('mac'))document.getElementById('mac').value=q.get('mac');
+if(q.get('key'))document.getElementById('dkey').value=q.get('key');
+function tp(t,b){
+  document.getElementById('ptype').value=t;
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');
+  document.getElementById('xbox').classList.toggle('hide',t!=='xtream');
+  document.getElementById('sbox').classList.toggle('hide',t!=='stalker');
+  document.getElementById('host').placeholder=t==='stalker'?'http://portal.com/c/':t==='xtream'?'http://host.com:8080':'http://server.com:8080/get.php?username=...';
+  document.getElementById('hlbl').innerText=t==='m3u'?'🔗 رابط ملف M3U الكامل':t==='xtream'?'🌐 رابط الهوست (http://host.com:8080)':'🏛️ رابط بورتال ستالكر (http://portal.com/c/)';
+}
+async function sendAct(){
+  const st=document.getElementById('st'),mac=document.getElementById('mac').value.trim(),key=document.getElementById('dkey').value.trim(),host=document.getElementById('host').value.trim(),pin=document.getElementById('pin').value.trim();
+  const normMac=mac.toLowerCase().replace(/[^0-9a-f]/g,'');
+  if(normMac.length<10||!key||!host){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ يرجى إدخال الماك أدريس ومفتاح الجهاز والرابط!';return;}
+  if(document.getElementById('ptype').value==='stalker'&&!/^([0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}$/.test(document.getElementById('smac').value.trim())){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ اكتب ماك اشتراك Stalker بصيغة 00:1A:79:XX:XX:XX';return;}
+  if(pin&&!/^\d{4}$/.test(pin)){st.style.display='block';st.style.background='#451A1A';st.innerText='⚠️ كود الـ PIN اختياري، إما اتركه فارغاً أو اكتب 4 أرقام!';return;}
+  st.style.display='block';st.style.background='#1E3A6D';st.innerText='⏳ جاري تشفير وإرسال التفعيل عبر السحابة...';
+  const enc=new TextEncoder();
+  const tb=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('OMIGA_TOPIC:'+normMac+':'+key)));
+  const topic='omiga_v4_'+Array.from(tb).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
+  const kb=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode('OMIGA_ENC:'+normMac+':'+key)));
+  const data=enc.encode(JSON.stringify({id:'pl_'+Date.now(),name:document.getElementById('pname').value.trim()||'OMIGA VIP',type:document.getElementById('ptype').value,url:host,user:document.getElementById('user').value.trim(),pass:document.getElementById('pass').value.trim(),mac:mac.toUpperCase(),smac:document.getElementById('smac').value.trim().toUpperCase(),pin:pin}));
+  const out=new Uint8Array(data.length);for(let i=0;i<data.length;i++)out[i]=data[i]^kb[i%32];
+  let bin='';for(let i=0;i<out.length;i++)bin+=String.fromCharCode(out[i]);
+  const r=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:btoa(bin)});
+  if(r.ok){st.style.background='#0F3D2E';st.innerText='✅ تم تفعيل الجهاز بنجاح! ستفتح الباقة تلقائياً على شاشة العميل.';}
+  else{st.style.background='#451A1A';st.innerText='❌ حدث خطأ في الاتصال، حاول مرة أخرى.';}
+}
+</script></body></html>
