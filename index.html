@@ -120,20 +120,72 @@ async function sha256Hex(s){const a=await sha256Bytes(s);return Array.from(a).ma
 function normMac(mac){return mac.toLowerCase().replace(/[^0-9a-f]/g,'');}
 async function buildTopic(){const m=normMac(S.mac);const h=await sha256Hex('OMIGA_TOPIC:'+m+':'+S.dkey);return 'omiga_v4_'+h.substring(0,24);}
 async function encrypt(payload){const m=normMac(S.mac);const key=await sha256Bytes('OMIGA_ENC:'+m+':'+S.dkey);const json=JSON.stringify(payload);const data=new TextEncoder().encode(json);const enc=new Uint8Array(data.length);for(let i=0;i<data.length;i++)enc[i]=data[i]^key[i%32];let bin='';for(let i=0;i<enc.length;i++)bin+=String.fromCharCode(enc[i]);return btoa(bin);}
-async function sendCloud(payload){try{const t=await buildTopic();const b64=await encrypt(payload);const r=await fetch('https://ntfy.envs.net/'+t,{method:'POST',body:b64});return r.ok;}catch(e){return false;}}
+async function sendCloud(payload){
+  let t,b64;try{t=await buildTopic();b64=await encrypt(payload);}catch(e){return false;}
+  const waits=[0,600,1400];
+  for(const delay of waits){
+    if(delay)await new Promise(r=>setTimeout(r,delay));
+    let ctl=null, timer=null;
+    try{
+      if(typeof AbortController!=='undefined'){ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),12000);}
+      const r=await fetch('https://ntfy.envs.net/'+t,{method:'POST',body:b64,signal:ctl?ctl.signal:undefined,cache:'no-store'});
+      if(timer)clearTimeout(timer);
+      if(r.ok)return true;
+    }catch(e){if(timer)clearTimeout(timer);}
+  }
+  return false;
+}
+const PENDING_SYNC_KEY='omiga_pending_cloud_sync_v1';
+const pendingSyncKey=()=>PENDING_SYNC_KEY+'_'+normMac(S.mac)+'_'+S.dkey;
+let syncQueue=Promise.resolve(), retryTimer=null, retryAttempt=0;
+function scheduleSyncRetry(delay){
+  if(retryTimer)return;
+  const waits=[5000,15000,60000];const wait=delay||waits[Math.min(retryAttempt++,waits.length-1)];
+  retryTimer=setTimeout(()=>{retryTimer=null;if(S.connected&&localStorage.getItem(pendingSyncKey()))syncLatestLists();},wait);
+}
+function syncLatestLists(){
+  syncQueue=syncQueue.catch(()=>false).then(async()=>{
+    const payload={action:'save',playlists:S.lists};
+    try{localStorage.setItem(pendingSyncKey(),JSON.stringify(payload));}catch(e){}
+    setStatus('⏳ مزامنة القائمة...','syncing');
+    const ok=await sendCloud(payload);
+    if(ok){retryAttempt=0;try{localStorage.removeItem(pendingSyncKey());}catch(e){}setStatus('🟢 تمت المزامنة','');}
+    else{setStatus('⚠️ تعذر الاتصال مؤقتًا؛ ستُعاد المحاولة تلقائيًا','error');scheduleSyncRetry();}
+    return ok;
+  });
+  return syncQueue;
+}
 function save(){localStorage.setItem(KEY,JSON.stringify(S));}
 function load(){try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){}}
 function parseUrl(){const p=new URLSearchParams(location.search);const m=p.get('mac');const k=p.get('key');if(m&&k){if(m!==S.mac||k!==S.dkey){S.mac=m;S.dkey=k;S.lists=[];S.connected=true;save();}S.mac=m;S.dkey=k;}else{if(m)S.mac=m;if(k)S.dkey=k;}}
 function render(){if(S.connected){hide('viewConnect');show('viewConnected');$('connMac').textContent=S.mac||'--';renderLists();}else{show('viewConnect');hide('viewConnected');$('inMac').value=S.mac||'';$('inKey').value=S.dkey||'';}}
-function renderLists(){const box=$('listsBox');$('countBadge').textContent=S.lists.length;if(!S.lists.length){box.innerHTML='<div class="card empty">Aucune liste pour le moment.</div>';return;}box.innerHTML=S.lists.map((it,i)=>`<div class="list-item"><div class="head-row"><div class="list-name">${esc(it.name)}</div><div class="btype b-${it.type}">${it.type.toUpperCase()}</div></div><div class="status-active">Active</div><div class="actions"><button class="btn-edit" data-edit="${i}">✏️ Modifier</button><button class="btn-del" data-del="${i}">🗑️</button></div></div>`).join('');box.querySelectorAll('[data-edit]').forEach(b=>{b.onclick=()=>{const i=+b.dataset.edit;const it=S.lists[i];if(it.pin)askPin(it.pin,()=>openEditor(i));else openEditor(i);};});box.querySelectorAll('[data-del]').forEach(b=>{b.onclick=()=>{const i=+b.dataset.del;const it=S.lists[i];const act=()=>{if(confirm('Supprimer cette liste ?')){S.lists.splice(i,1);save();renderLists();sendCloud({action:'save',playlists:S.lists});}};if(it.pin)askPin(it.pin,act);else act();};});}
-function askPin(expected,onOk){pinExpect=expected;pinOnOk=onOk;$('pinInput').value='';hide('pinErr');show('pinOverlay');$('pinInput').focus();}
+function renderLists(){
+  const box=$('listsBox');
+  $('countBadge').textContent=S.lists.length;
+  if(!S.lists.length){box.innerHTML='<div class="card empty">Aucune liste pour le moment.</div>';return;}
+  box.innerHTML=S.lists.map((it,i)=>`<div class="list-item"><div class="head-row"><div class="list-name">${esc(it.name)}</div><div class="btype b-${it.type}">${it.type.toUpperCase()}</div></div><div class="status-active">Active</div><div class="actions"><button class="btn-edit" data-edit="${i}">✏️ Modifier</button><button class="btn-del" data-del="${i}">🗑️</button></div></div>`).join('');
+  box.querySelectorAll('[data-edit]').forEach(b=>{b.onclick=()=>{const i=+b.dataset.edit;const it=S.lists[i];if(it.pin)askPin(it.pin,()=>openEditor(i));else openEditor(i);};});
+  box.querySelectorAll('[data-del]').forEach(b=>{b.onclick=()=>{
+    const i=+b.dataset.del, it=S.lists[i];
+    const remove=async()=>{
+      // The PIN itself confirms deletion; avoid a second mobile confirm dialog that can be blocked.
+      if(!it.pin&&!confirm('Supprimer cette liste ?'))return;
+      S.lists.splice(i,1);save();renderLists();setStatus('⏳ Suppression et synchronisation...','syncing');
+      const ok=await syncLatestLists();
+      if(ok)toast('Activation supprimée et synchronisée','success');
+      else toast('تم الحذف محليًا؛ ستُعاد المزامنة تلقائيًا عند توفر الاتصال','error');
+    };
+    if(it.pin)askPin(it.pin,remove);else remove();
+  };});
+}
+function askPin(expected,onOk){pinExpect=String(expected||'').trim();pinOnOk=onOk;$('pinInput').value='';hide('pinErr');show('pinOverlay');$('pinInput').focus();}
 let addType='m3u';
 function openEditor(idx){const it=idx>=0?S.lists[idx]:null;const type=it?it.type:addType;$('modalTitle').textContent=it?'MODIFIER':'AJOUTER';let h='';h+=`<label class="lbl">Nom</label><input id="fName" type="text" placeholder="Ex: VIP" value="${it?esc(it.name):''}">`;if(type==='xc'){h+=`<label class="lbl">Serveur</label><input id="fUrl" type="text" placeholder="http://host:8080" value="${it?esc(it.url||''):''}">`;h+=`<label class="lbl">Utilisateur</label><input id="fUser" type="text" value="${it?esc(it.user||''):''}">`;h+=`<label class="lbl">Mot de passe</label><input id="fPass" type="password" value="${it?esc(it.pass||''):''}">`;}else if(type==='m3u'){h+=`<label class="lbl">Lien M3U</label><input id="fUrl" type="text" placeholder="http://..." value="${it?esc(it.url||''):''}">`;}else{h+=`<label class="lbl">Portail</label><input id="fUrl" type="text" placeholder="http://portal.com/c/" value="${it?esc(it.url||''):''}">`;h+=`<label class="lbl">MAC Stalker</label><input id="fMac" type="text" placeholder="00:1A:79:00:00:00" value="${it?esc(it.mac||''):''}">`;}h+=`<label class="lbl">Code PIN (4 chiffres - optionnel)</label>`;h+=`<input id="fPin" type="password" inputmode="numeric" maxlength="4" placeholder="4 chiffres">`;h+=`<div class="err hidden" id="fErr"></div>`;h+=`<div class="row"><button class="btn-gold" id="fSave">Enregistrer</button><button class="btn-dark" id="fCancel">Annuler</button></div>`;$('modalForm').innerHTML=h;show('modalOverlay');$('fCancel').onclick=()=>hide('modalOverlay');$('fSave').onclick=()=>saveItem(idx,type);}
-async function saveItem(idx,type){const name=($('fName').value||'').trim();const url=($('fUrl').value||'').trim();const pin=($('fPin').value||'').trim();const fail=m=>{$('fErr').textContent=m;show('fErr');};if(!name)return fail('Nom obligatoire');if(!url||!/^https?:\/\//.test(url))return fail('URL invalide');if(pin&&!/^\d{4}$/.test(pin))return fail('PIN doit être 4 chiffres');const it={type,name,url,pin};if(type==='xc'){it.user=($('fUser').value||'').trim();it.pass=$('fPass').value||'';if(!it.user||!it.pass)return fail('Utilisateur et mot de passe requis');}if(type==='stalker')it.mac=($('fMac').value||'').trim();if(idx>=0){if(!pin&&S.lists[idx].pin)it.pin=S.lists[idx].pin;S.lists[idx]=it;}else S.lists.push(it);save();hide('modalOverlay');renderLists();setStatus('⏳ Synchronisation...','syncing');const ok=await sendCloud({action:'save',playlists:S.lists});if(ok){setStatus('🟢 Synchronisé','');toast('Enregistré','success');}else{setStatus('⚠️ Hors ligne','error');toast('Erreur de sync','error');}}
+async function saveItem(idx,type){const name=($('fName').value||'').trim();const url=($('fUrl').value||'').trim();const pin=($('fPin').value||'').trim();const fail=m=>{$('fErr').textContent=m;show('fErr');};if(!name)return fail('Nom obligatoire');if(!url||!/^https?:\/\//.test(url))return fail('URL invalide');if(pin&&!/^\d{4}$/.test(pin))return fail('PIN doit être 4 chiffres');const it={type,name,url,pin};if(type==='xc'){it.user=($('fUser').value||'').trim();it.pass=$('fPass').value||'';if(!it.user||!it.pass)return fail('Utilisateur et mot de passe requis');}if(type==='stalker')it.mac=($('fMac').value||'').trim();if(idx>=0){if(!pin&&S.lists[idx].pin)it.pin=S.lists[idx].pin;S.lists[idx]=it;}else S.lists.push(it);save();hide('modalOverlay');renderLists();const ok=await syncLatestLists();if(ok)toast('Enregistré et synchronisé','success');else toast('Enregistré; la synchronisation réessaiera automatiquement','error');}
 async function doConnect(){const m=($('inMac').value||'').trim();const k=($('inKey').value||'').trim();if(!m||!k){toast('MAC et Device Key requis','error');return;}S.mac=m;S.dkey=k;S.connected=true;save();setStatus('🟢 Synchronisé','');toast('Connecté','success');render();}
 function doDisconnect(){if(!confirm('Déconnecter cet appareil ?'))return;S.connected=false;S.lists=[];save();render();setStatus('🟢 Synchronisé','');}
-function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=()=>{if($('pinInput').value===pinExpect){hide('pinOverlay');if(pinOnOk)pinOnOk();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
-function init(){load();parseUrl();bind();render();}
+function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=()=>{if(($('pinInput').value||'').trim()===String(pinExpect||'').trim()){hide('pinOverlay');const next=pinOnOk;pinExpect=null;pinOnOk=null;if(next)next();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
+function init(){load();parseUrl();bind();render();if(S.connected&&localStorage.getItem(pendingSyncKey()))scheduleSyncRetry(1500);}
 
 async function sendToKVDB(payload) {
   try {
@@ -153,6 +205,7 @@ async function sendToKVDB(payload) {
   } catch(_e) { return false; }
 }
 
+window.addEventListener('online',()=>{if(S.connected&&localStorage.getItem(pendingSyncKey())){if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}scheduleSyncRetry(500);}});
 document.addEventListener('DOMContentLoaded',init);
 </script>
 </body>
