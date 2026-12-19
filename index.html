@@ -196,7 +196,8 @@ async function loadDeviceSnapshot(){
       let payload=record&&record.message?await decrypt(record.message,mac,dkey):record;
       if(payload&&payload.payload)payload=payload.payload;
       if(!payload||!Array.isArray(payload.playlists))throw new Error('بيانات الجهاز غير صالحة');
-      try{const pendRaw=localStorage.getItem(pendingSyncKey(mac,dkey));if(pendRaw){const pend=JSON.parse(pendRaw);if(pend&&Array.isArray(pend.playlists)&&(pend.updated_at||0)>=(payload.updated_at||0))payload={...payload,playlists:pend.playlists};}}catch(e){}
+      try{const ntfyRes=await fetch('https://ntfy.envs.net/'+topic+'/json?poll=1&since=3h',{cache:'no-store'});if(ntfyRes.ok){const nlines=(await ntfyRes.text()).split('\n').filter(Boolean);for(let li=nlines.length-1;li>=0;li--){try{const ev=JSON.parse(nlines[li]);if(ev.event!=='message'||!ev.message)continue;let np=await decrypt(ev.message,mac,dkey);if(np&&np.payload)np=np.payload;if(np&&Array.isArray(np.playlists)){if((np.updated_at||0)>(payload.updated_at||0))payload=np;break;}}catch(e){}}}}catch(e){}
+      try{const pendRaw=localStorage.getItem(pendingSyncKey(mac,dkey));if(pendRaw){const pend=JSON.parse(pendRaw);if(pend&&Array.isArray(pend.playlists)){if(JSON.stringify(pend.playlists)===JSON.stringify(payload.playlists)){try{localStorage.removeItem(pendingSyncKey(mac,dkey));}catch(e){}}else if((pend.updated_at||0)>=(payload.updated_at||0)&&(Date.now()-(pend.updated_at||0))<10*60*1000)payload={...payload,playlists:pend.playlists};}}}catch(e){}
       const oldPins=new Map(S.lists.map(it=>[activationFingerprint(it),it.pin||'']));
       S.lists=payload.playlists.map(it=>({...it,pin:it.pin||oldPins.get(activationFingerprint(it))||''}));
       save();deviceStateReady=true;renderLists();setStatus('🟢 تم تحميل تفعيلات هذا التلفاز','');if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);return true;
