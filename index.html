@@ -155,9 +155,13 @@ function syncLatestLists(){
     if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('⏳ مزامنة القائمة...','syncing');
     const ok=await sendCloud(payload,mac,dkey);
     const mirrored=ok?await sendToKVDB(payload,mac,dkey):false;
-    if(ok){retryAttempt=0;try{localStorage.removeItem(pendingKey);}catch(e){}if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus(mirrored?'🟢 تمت المزامنة':'🟢 أُرسل التفعيل، وسيُحدّث التلفاز حالته','');}
-    else{if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('⚠️ تعذر الاتصال مؤقتًا؛ ستُعاد المحاولة تلقائيًا','error');scheduleSyncRetry(undefined,mac,dkey);}
-    return ok;
+    const fullySynced=ok&&mirrored;
+    if(fullySynced){retryAttempt=0;try{localStorage.removeItem(pendingKey);}catch(e){}if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('🟢 تمت المزامنة','');}
+    else{
+      if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus(ok?'⚠️ أُرسل التفعيل إلى التلفاز، وبانتظار حفظ نسخة البوابة؛ ستُعاد المحاولة تلقائيًا':'⚠️ تعذر الاتصال مؤقتًا؛ ستُعاد المحاولة تلقائيًا','error');
+      scheduleSyncRetry(undefined,mac,dkey);
+    }
+    return fullySynced;
   });
   return syncQueue;
 }
@@ -192,6 +196,7 @@ async function loadDeviceSnapshot(){
       let payload=record&&record.message?await decrypt(record.message,mac,dkey):record;
       if(payload&&payload.payload)payload=payload.payload;
       if(!payload||!Array.isArray(payload.playlists))throw new Error('بيانات الجهاز غير صالحة');
+      try{const pendRaw=localStorage.getItem(pendingSyncKey(mac,dkey));if(pendRaw){const pend=JSON.parse(pendRaw);if(pend&&Array.isArray(pend.playlists)&&(pend.updated_at||0)>=(payload.updated_at||0))payload={...payload,playlists:pend.playlists};}}catch(e){}
       const oldPins=new Map(S.lists.map(it=>[activationFingerprint(it),it.pin||'']));
       S.lists=payload.playlists.map(it=>({...it,pin:it.pin||oldPins.get(activationFingerprint(it))||''}));
       save();deviceStateReady=true;renderLists();setStatus('🟢 تم تحميل تفعيلات هذا التلفاز','');if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);return true;
@@ -237,7 +242,7 @@ function openEditor(idx){if(!deviceStateReady){toast('انتظر تحميل قا
 async function saveItem(idx,type){const name=($('fName').value||'').trim();const url=($('fUrl').value||'').trim();const pin=($('fPin').value||'').trim();const fail=m=>{$('fErr').textContent=m;show('fErr');};if(!name)return fail('Nom obligatoire');if(!url||!/^https?:\/\//.test(url))return fail('URL invalide');if(pin&&!/^\d{4}$/.test(pin))return fail('PIN doit être 4 chiffres');const it={type,name,url,pin};if(type==='xc'){it.user=($('fUser').value||'').trim();it.pass=$('fPass').value||'';if(!it.user||!it.pass)return fail('Utilisateur et mot de passe requis');}if(type==='stalker')it.mac=($('fMac').value||'').trim();if(idx>=0){if(!pin&&S.lists[idx].pin)it.pin=S.lists[idx].pin;S.lists[idx]=it;}else S.lists.push(it);save();hide('modalOverlay');renderLists();const ok=await syncLatestLists();if(ok)toast('Enregistré et synchronisé','success');else toast('Enregistré; la synchronisation réessaiera automatiquement','error');}
 async function doConnect(){const m=($('inMac').value||'').trim();const k=($('inKey').value||'').trim();if(!m||!k){toast('MAC et Device Key requis','error');return;}switchDevice(m,k);S.mac=m;S.dkey=k;S.connected=true;deviceStateReady=false;save();setStatus('⏳ تحميل تفعيلات الجهاز...','syncing');toast('Connecté','success');render();loadDeviceSnapshot().then(()=>{if(localStorage.getItem(pendingSyncKey(m,k)))scheduleSyncRetry(1500,m,k);});}
 function doDisconnect(){if(!confirm('Déconnecter cet appareil ?'))return;S.connected=false;deviceStateReady=false;if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}if(deviceStateRetryTimer){clearTimeout(deviceStateRetryTimer);deviceStateRetryTimer=null;}save();render();setStatus('🟢 Synchronisé','');}
-function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=()=>{if(($('pinInput').value||'').trim()===String(pinExpect||'').trim()){hide('pinOverlay');const next=pinOnOk;pinExpect=null;pinOnOk=null;if(next)next();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
+function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=async()=>{const v=($('pinInput').value||'').trim();const exp=String(pinExpect||'').trim();let valid=v===exp;if(!valid&&/^[0-9a-f]{64}$/i.test(exp)){try{valid=(await sha256Hex(v))===exp.toLowerCase();}catch(e){}}if(valid){hide('pinOverlay');const next=pinOnOk;pinExpect=null;pinOnOk=null;if(next)next();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
 function init(){load();parseUrl();bind();render();if(S.connected){loadDeviceSnapshot().then(()=>{if(localStorage.getItem(pendingSyncKey()))scheduleSyncRetry(1500);});}}
 
 async function sendToKVDB(payload,mac=S.mac,dkey=S.dkey) {
@@ -252,9 +257,19 @@ async function sendToKVDB(payload,mac=S.mac,dkey=S.dkey) {
     for(let i=0; i<data.length; i++) out[i] = data[i] ^ kb[i % 32];
     let bin = ''; for(let i=0; i<out.length; i++) bin += String.fromCharCode(out[i]);
     const b64 = btoa(bin);
-    const ntfyFormat = JSON.stringify({ id: 'msg_'+Date.now(), time: Math.floor(Date.now()/1000), event: "message", topic: topic, message: b64 });
-    const r = await fetch(`https://kvdb.io/omiga_pro_v5_2kh1z/${topic}`, { method: "PUT", body: ntfyFormat });
-    return r.ok;
+    const waits=[0,600,1400];
+    for(const delay of waits){
+      if(delay)await new Promise(r=>setTimeout(r,delay));
+      let ctl=null, timer=null;
+      try{
+        if(typeof AbortController!=='undefined'){ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),12000);}
+        const ntfyFormat = JSON.stringify({ id: 'msg_'+Date.now(), time: Math.floor(Date.now()/1000), event: "message", topic: topic, message: b64 });
+        const r = await fetch(`https://kvdb.io/omiga_pro_v5_2kh1z/${topic}`, { method: "PUT", body: ntfyFormat, signal:ctl?ctl.signal:undefined, cache:'no-store' });
+        if(timer)clearTimeout(timer);
+        if(r.ok)return true;
+      }catch(e){if(timer)clearTimeout(timer);}
+    }
+    return false;
   } catch(_e) { return false; }
 }
 
