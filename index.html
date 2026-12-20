@@ -132,7 +132,7 @@ async function saveDeviceSnapshot(payload,mac=S.mac,dkey=S.dkey){
     let ctl=null,timer=null;
     try{
       if(typeof AbortController!=='undefined'){ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),12000);}
-      const r=await fetch('https://textdb.dev/api/data/'+t,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body,signal:ctl?ctl.signal:undefined,cache:'no-store'});
+      const r=await fetch('https://textdb.dev/api/data/'+t,{method:'POST',headers:{'Content-Type':'text/plain'},body,signal:ctl?ctl.signal:undefined,cache:'no-store'});
       if(timer)clearTimeout(timer);
       if(r.ok)return true;
     }catch(e){if(timer)clearTimeout(timer);}
