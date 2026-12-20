@@ -109,7 +109,7 @@ input::placeholder{color:#5E6B85}
 const KEY='omiga_v4_state';
 const S={mac:'',dkey:'',connected:false,lists:[]};
 let toastT,pinOnOk=null,pinExpect=null;
-let deviceStateReady=false,deviceStateTask=null,deviceStateTaskKey='',deviceStateRetryTimer=null;
+let deviceStateReady=false,deviceStateTask=null,deviceStateTaskKey='',deviceStateRetryTimer=null,lastRemoteUpdatedAt=0,livePollTimer=null;
 const $=id=>document.getElementById(id);
 const show=id=>$(id).classList.remove('hidden');
 const hide=id=>$(id).classList.add('hidden');
@@ -119,19 +119,20 @@ function setStatus(txt,cls){const s=$('statusBar');s.textContent=txt;s.className
 async function sha256Bytes(s){const b=new TextEncoder().encode(s);return new Uint8Array(await crypto.subtle.digest('SHA-256',b));}
 async function sha256Hex(s){const a=await sha256Bytes(s);return Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join('');}
 function normMac(mac){return mac.toLowerCase().replace(/[^0-9a-f]/g,'');}
-async function buildTopicFor(mac,dkey){const m=normMac(mac);const h=await sha256Hex('OMIGA_TOPIC:'+m+':'+dkey);return 'omiga_v4_'+h.substring(0,24);}
+async function buildTopicFor(mac,dkey){const m=normMac(mac);const h=await sha256Hex('OMIGA_TOPIC:'+m+':'+dkey);return 'omiga_v6_'+h.substring(0,24);}
 async function buildTopic(){return buildTopicFor(S.mac,S.dkey);}
 async function encrypt(payload,mac=S.mac,dkey=S.dkey){const m=normMac(mac);const key=await sha256Bytes('OMIGA_ENC:'+m+':'+dkey);const json=JSON.stringify(payload);const data=new TextEncoder().encode(json);const enc=new Uint8Array(data.length);for(let i=0;i<data.length;i++)enc[i]=data[i]^key[i%32];let bin='';for(let i=0;i<enc.length;i++)bin+=String.fromCharCode(enc[i]);return btoa(bin);}
 async function decrypt(b64,mac=S.mac,dkey=S.dkey){const key=await sha256Bytes('OMIGA_ENC:'+normMac(mac)+':'+dkey);const bin=atob(String(b64||'').trim());const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i)^key[i%32];return JSON.parse(new TextDecoder().decode(out));}
-async function sendCloud(payload,mac=S.mac,dkey=S.dkey){
+async function saveDeviceSnapshot(payload,mac=S.mac,dkey=S.dkey){
   let t,b64;try{t=await buildTopicFor(mac,dkey);b64=await encrypt(payload,mac,dkey);}catch(e){return false;}
+  const body=JSON.stringify({id:'msg_'+Date.now(),time:Math.floor(Date.now()/1000),event:'message',topic:t,message:b64});
   const waits=[0,600,1400];
   for(const delay of waits){
     if(delay)await new Promise(r=>setTimeout(r,delay));
-    let ctl=null, timer=null;
+    let ctl=null,timer=null;
     try{
       if(typeof AbortController!=='undefined'){ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),12000);}
-      const r=await fetch('https://ntfy.envs.net/'+t,{method:'POST',body:b64,signal:ctl?ctl.signal:undefined,cache:'no-store'});
+      const r=await fetch('https://textdb.dev/api/data/'+t,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body,signal:ctl?ctl.signal:undefined,cache:'no-store'});
       if(timer)clearTimeout(timer);
       if(r.ok)return true;
     }catch(e){if(timer)clearTimeout(timer);}
@@ -150,59 +151,69 @@ function syncLatestLists(){
   if(!deviceStateReady){setStatus('⚠️ انتظر تحميل قائمة هذا الجهاز قبل تعديلها','error');return Promise.resolve(false);}
   const mac=S.mac,dkey=S.dkey,lists=JSON.parse(JSON.stringify(S.lists)),pendingKey=pendingSyncKey(mac,dkey);
   syncQueue=syncQueue.catch(()=>false).then(async()=>{
-    const payload={action:'save',updated_at:Date.now(),playlists:lists};
+    const ts=Math.max(Date.now(),lastRemoteUpdatedAt+1);
+    lastRemoteUpdatedAt=ts;
+    const payload={action:'save',updated_at:ts,playlists:lists};
     try{localStorage.setItem(pendingKey,JSON.stringify(payload));}catch(e){}
     if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('⏳ مزامنة القائمة...','syncing');
-    const ok=await sendCloud(payload,mac,dkey);
-    const mirrored=ok?await sendToKVDB(payload,mac,dkey):false;
-    const fullySynced=ok&&mirrored;
-    if(fullySynced){retryAttempt=0;try{localStorage.removeItem(pendingKey);}catch(e){}if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('🟢 تمت المزامنة','');}
+    const ok=await saveDeviceSnapshot(payload,mac,dkey);
+    if(ok){retryAttempt=0;try{localStorage.removeItem(pendingKey);}catch(e){}if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('🟢 تمت المزامنة','');}
     else{
-      if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus(ok?'⚠️ أُرسل التفعيل إلى التلفاز، وبانتظار حفظ نسخة البوابة؛ ستُعاد المحاولة تلقائيًا':'⚠️ تعذر الاتصال مؤقتًا؛ ستُعاد المحاولة تلقائيًا','error');
+      if(S.connected&&S.mac===mac&&S.dkey===dkey)setStatus('⚠️ تعذر الاتصال مؤقتًا؛ ستُعاد المحاولة تلقائيًا','error');
       scheduleSyncRetry(undefined,mac,dkey);
     }
-    return fullySynced;
+    return ok;
   });
   return syncQueue;
 }
-// حفظ القوائم لكل جهاز على حدة • كل جهاز (MAC + Key) له قائمته الكاملة (المفعلة سابقًا واليدوية)
-// مسح QR جهاز آخر يعرض قائمته فقط • لا يمسح أو يعرض قوائم الجهاز الأول
 const listsKey=()=>'omiga_v4_lists_'+normMac(S.mac)+'_'+S.dkey;
 function saveLists(){if(!S.mac||!S.dkey)return;try{localStorage.setItem(listsKey(),JSON.stringify(S.lists));}catch(e){}}
 function loadLists(){if(!S.mac||!S.dkey){S.lists=[];return;}try{const v=localStorage.getItem(listsKey());S.lists=v?(JSON.parse(v)||[]):[];}catch(e){S.lists=[];}}
 function activationFingerprint(it){const t=it.type==='xtream'?'xc':it.type;return JSON.stringify([t,it.url||'',it.user||'',it.pass||'',it.mac||'']);}
-function scheduleDeviceStateRetry(identity,delay=7000){if(deviceStateRetryTimer)return;deviceStateRetryTimer=setTimeout(()=>{deviceStateRetryTimer=null;if(S.connected&&deviceIdentity()===identity)loadDeviceSnapshot();},delay);}
+function scheduleDeviceStateRetry(identity,delay=7000){if(deviceStateRetryTimer)return;deviceStateRetryTimer=setTimeout(()=>{deviceStateRetryTimer=null;if(S.connected&&deviceIdentity()===identity)loadDeviceSnapshot(false);},delay);}
 function deviceIdentity(mac=S.mac,dkey=S.dkey){return normMac(mac)+'_'+dkey;}
-async function loadDeviceSnapshot(){
+async function loadDeviceSnapshot(silent=false){
   if(!S.connected)return false;
   const mac=S.mac,dkey=S.dkey,identity=deviceIdentity(mac,dkey);
   if(deviceStateTask&&deviceStateTaskKey===identity)return deviceStateTask;
-  deviceStateReady=false;renderLists();
+  if(!silent){deviceStateReady=false;renderLists();}
   const task=(async()=>{
     try{
       const topic=await buildTopicFor(mac,dkey);
       const controller=typeof AbortController!=='undefined'?new AbortController():null;
       const timeout=controller?setTimeout(()=>controller.abort(),12000):null;
       let response;
-      try{response=await fetch('https://kvdb.io/omiga_pro_v5_2kh1z/'+topic,{cache:'no-store',signal:controller?controller.signal:undefined});}
+      try{response=await fetch('https://textdb.dev/api/data/'+topic,{cache:'no-store',signal:controller?controller.signal:undefined});}
       finally{if(timeout)clearTimeout(timeout);}
       if(identity!==deviceIdentity()||!S.connected)return false;
-      if(response.status===404||response.status===410){
-        deviceStateReady=true;renderLists();setStatus('🟢 لم يسبق حفظ حالة هذا الجهاز','');if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);return true;
-      }
       if(!response.ok)throw new Error('HTTP '+response.status);
-      let record=JSON.parse(await response.text());
+      const raw=(await response.text()).trim();
+      if(!raw){
+        lastRemoteUpdatedAt=0;
+        let nextLists=[];
+        try{const pendRaw=localStorage.getItem(pendingSyncKey(mac,dkey));if(pendRaw){const pend=JSON.parse(pendRaw);if(pend&&Array.isArray(pend.playlists)&&(Date.now()-(pend.updated_at||0))<10*60*1000)nextLists=pend.playlists;}}catch(e){}
+        const changed=JSON.stringify(S.lists)!==JSON.stringify(nextLists)||!deviceStateReady;
+        S.lists=nextLists;save();deviceStateReady=true;
+        if(changed){renderLists();setStatus('🟢 لم يسبق حفظ حالة هذا الجهاز','');}
+        if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);
+        return true;
+      }
+      let record=JSON.parse(raw);
       if(typeof record==='string')record=JSON.parse(record);
       let payload=record&&record.message?await decrypt(record.message,mac,dkey):record;
       if(payload&&payload.payload)payload=payload.payload;
       if(!payload||!Array.isArray(payload.playlists))throw new Error('بيانات الجهاز غير صالحة');
-      try{const ntfyRes=await fetch('https://ntfy.envs.net/'+topic+'/json?poll=1&since=3h',{cache:'no-store'});if(ntfyRes.ok){const nlines=(await ntfyRes.text()).split('\n').filter(Boolean);for(let li=nlines.length-1;li>=0;li--){try{const ev=JSON.parse(nlines[li]);if(ev.event!=='message'||!ev.message)continue;let np=await decrypt(ev.message,mac,dkey);if(np&&np.payload)np=np.payload;if(np&&Array.isArray(np.playlists)){if((np.updated_at||0)>(payload.updated_at||0))payload=np;break;}}catch(e){}}}}catch(e){}
+      lastRemoteUpdatedAt=Math.max(lastRemoteUpdatedAt,payload.updated_at||0);
       try{const pendRaw=localStorage.getItem(pendingSyncKey(mac,dkey));if(pendRaw){const pend=JSON.parse(pendRaw);if(pend&&Array.isArray(pend.playlists)){if(JSON.stringify(pend.playlists)===JSON.stringify(payload.playlists)){try{localStorage.removeItem(pendingSyncKey(mac,dkey));}catch(e){}}else if((pend.updated_at||0)>=(payload.updated_at||0)&&(Date.now()-(pend.updated_at||0))<10*60*1000)payload={...payload,playlists:pend.playlists};}}}catch(e){}
       const oldPins=new Map(S.lists.map(it=>[activationFingerprint(it),it.pin||'']));
-      S.lists=payload.playlists.map(it=>({...it,pin:it.pin||oldPins.get(activationFingerprint(it))||''}));
-      save();deviceStateReady=true;renderLists();setStatus('🟢 تم تحميل تفعيلات هذا التلفاز','');if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);return true;
+      const nextLists=payload.playlists.map(it=>({...it,pin:it.pin||oldPins.get(activationFingerprint(it))||''}));
+      const changed=JSON.stringify(S.lists)!==JSON.stringify(nextLists)||!deviceStateReady;
+      S.lists=nextLists;save();deviceStateReady=true;
+      if(changed){renderLists();setStatus('🟢 تم تحميل تفعيلات هذا التلفاز','');}
+      if(localStorage.getItem(pendingSyncKey(mac,dkey)))scheduleSyncRetry(1500,mac,dkey);
+      return true;
     }catch(error){
-      if(identity===deviceIdentity()&&S.connected){
+      if(identity===deviceIdentity()&&S.connected&&!silent){
         deviceStateReady=false;renderLists();setStatus('⚠️ تعذّر جلب حالة هذا التلفاز؛ ستتم المحاولة مجددًا','error');scheduleDeviceStateRetry(identity);
       }
       return false;
@@ -211,7 +222,7 @@ async function loadDeviceSnapshot(){
   deviceStateTask=task;deviceStateTaskKey=identity;
   try{return await task;}finally{if(deviceStateTask===task){deviceStateTask=null;deviceStateTaskKey='';}}
 }
-function switchDevice(m,k){if(m===S.mac&&k===S.dkey)return;saveLists();if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}if(deviceStateRetryTimer){clearTimeout(deviceStateRetryTimer);deviceStateRetryTimer=null;}S.mac=m;S.dkey=k;deviceStateReady=false;loadLists();}
+function switchDevice(m,k){if(m===S.mac&&k===S.dkey)return;saveLists();if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}if(deviceStateRetryTimer){clearTimeout(deviceStateRetryTimer);deviceStateRetryTimer=null;}S.mac=m;S.dkey=k;deviceStateReady=false;lastRemoteUpdatedAt=0;loadLists();}
 function save(){localStorage.setItem(KEY,JSON.stringify(S));saveLists();}
 function load(){try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){}if(S.mac&&S.dkey){try{if(localStorage.getItem(listsKey())===null&&Array.isArray(S.lists)&&S.lists.length)localStorage.setItem(listsKey(),JSON.stringify(S.lists));}catch(e){}loadLists();}}
 function parseUrl(){const p=new URLSearchParams(location.search);const m=p.get('mac');const k=p.get('key');if(m&&k){switchDevice(m,k);S.connected=true;save();}else{if(m)S.mac=m;if(k)S.dkey=k;}}
@@ -246,38 +257,19 @@ function doDisconnect(){if(!confirm('Déconnecter cet appareil ?'))return;S.conn
 function bind(){$('bConnect').onclick=doConnect;$('bCancelConnect').onclick=()=>{$('inMac').value='';$('inKey').value='';};$('bDisconnect').onclick=doDisconnect;document.querySelectorAll('[data-add]').forEach(b=>{b.onclick=()=>{addType=b.dataset.add;openEditor(-1);};});$('pinOk').onclick=async()=>{const v=($('pinInput').value||'').trim();const exp=String(pinExpect||'').trim();let valid=v===exp;if(!valid&&/^[0-9a-f]{64}$/i.test(exp)){try{valid=(await sha256Hex(v))===exp.toLowerCase();}catch(e){}}if(valid){hide('pinOverlay');const next=pinOnOk;pinExpect=null;pinOnOk=null;if(next)next();}else{show('pinErr');}};$('pinCancel').onclick=()=>hide('pinOverlay');}
 function init(){load();parseUrl();bind();render();if(S.connected){loadDeviceSnapshot().then(()=>{if(localStorage.getItem(pendingSyncKey()))scheduleSyncRetry(1500);});}}
 
-async function sendToKVDB(payload,mac=S.mac,dkey=S.dkey) {
-  try {
-    const normMac = String(mac).toLowerCase().replace(/[^0-9a-f]/g, '');
-    const enc = new TextEncoder();
-    const tb = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('OMIGA_TOPIC:'+normMac+':'+dkey)));
-    const topic = 'omiga_v4_' + Array.from(tb).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
-    const kb = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('OMIGA_ENC:'+normMac+':'+dkey)));
-    const data = enc.encode(JSON.stringify(payload));
-    const out = new Uint8Array(data.length);
-    for(let i=0; i<data.length; i++) out[i] = data[i] ^ kb[i % 32];
-    let bin = ''; for(let i=0; i<out.length; i++) bin += String.fromCharCode(out[i]);
-    const b64 = btoa(bin);
-    const waits=[0,600,1400];
-    for(const delay of waits){
-      if(delay)await new Promise(r=>setTimeout(r,delay));
-      let ctl=null, timer=null;
-      try{
-        if(typeof AbortController!=='undefined'){ctl=new AbortController();timer=setTimeout(()=>ctl.abort(),12000);}
-        const ntfyFormat = JSON.stringify({ id: 'msg_'+Date.now(), time: Math.floor(Date.now()/1000), event: "message", topic: topic, message: b64 });
-        const r = await fetch(`https://kvdb.io/omiga_pro_v5_2kh1z/${topic}`, { method: "PUT", body: ntfyFormat, signal:ctl?ctl.signal:undefined, cache:'no-store' });
-        if(timer)clearTimeout(timer);
-        if(r.ok)return true;
-      }catch(e){if(timer)clearTimeout(timer);}
-    }
-    return false;
-  } catch(_e) { return false; }
+function startLiveSyncPoll(){
+  if(livePollTimer)return;
+  livePollTimer=setInterval(()=>{
+    if(!S.connected||document.visibilityState!=='visible'||!deviceStateReady)return;
+    if(!$('modalOverlay').classList.contains('hidden')||!$('pinOverlay').classList.contains('hidden'))return;
+    if(localStorage.getItem(pendingSyncKey()))return;
+    loadDeviceSnapshot(true);
+  },6000);
 }
-
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.connected)loadDeviceSnapshot();});
-window.addEventListener('pageshow',()=>{if(S.connected)loadDeviceSnapshot();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.connected)loadDeviceSnapshot(true);});
+window.addEventListener('pageshow',()=>{if(S.connected)loadDeviceSnapshot(true);});
 window.addEventListener('online',()=>{if(S.connected&&localStorage.getItem(pendingSyncKey())){if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}scheduleSyncRetry(500);}});
-document.addEventListener('DOMContentLoaded',init);
+document.addEventListener('DOMContentLoaded',()=>{init();startLiveSyncPoll();});
 </script>
 </body>
 </html>
